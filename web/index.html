@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>视频聊天</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Microsoft YaHei",sans-serif;background:#f2f3f5;color:#1f2329;height:100vh;overflow:hidden}
+button,input{font:inherit}
+#login{position:fixed;inset:0;background:#f2f3f5;display:flex;align-items:center;justify-content:center;z-index:20}
+.card{width:320px;background:#fff;padding:24px;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+.card h1{font-size:20px;text-align:center;margin-bottom:18px}
+.card input{width:100%;padding:10px;margin-bottom:10px;border:1px solid #ddd;border-radius:6px;font-size:14px}
+.card .row{display:flex;gap:8px}
+.card button{flex:1;padding:10px;border:0;border-radius:6px;background:#1677ff;color:#fff;font-size:14px}
+.card button.sec{background:#f2f2f2;color:#333}
+#tip{font-size:12px;color:#e11;margin-top:8px;min-height:16px}
+#app{display:none;height:100vh}
+header{height:50px;background:#fff;border-bottom:1px solid #e5e5e5;display:flex;align-items:center;padding:0 14px;gap:10px}
+header b{font-size:15px;flex:1}
+header button{padding:6px 12px;border:1px solid #1677ff;background:#fff;color:#1677ff;border-radius:6px;font-size:13px}
+header span{font-size:12px;color:#888}
+.main{display:flex;height:calc(100vh - 50px)}
+aside{width:220px;background:#fff;border-right:1px solid #e5e5e5;display:flex;flex-direction:column}
+.tabs{display:flex;border-bottom:1px solid #eee}
+.tabs button{flex:1;padding:10px 0;border:0;background:#fff;font-size:13px;color:#555}
+.tabs button.on{color:#1677ff;border-bottom:2px solid #1677ff}
+.list{flex:1;overflow:auto}
+.list .item{padding:10px 14px;border-bottom:1px solid #f2f2f2;font-size:14px;cursor:pointer}
+.list .item.active{background:#e8f3ff}
+.list .empty{padding:20px;text-align:center;color:#aaa;font-size:13px}
+section.chat{flex:1;display:flex;flex-direction:column;background:#f5f5f5;min-width:0}
+#messages{flex:1;overflow:auto;padding:12px}
+.msg{margin-bottom:10px;max-width:82%}
+.msg .who{font-size:11px;color:#999;margin-bottom:3px}
+.msg .bubble{display:inline-block;padding:8px 12px;border-radius:8px;background:#fff;font-size:14px;line-height:1.5;word-break:break-word;white-space:pre-wrap}
+.msg.me{text-align:right;margin-left:auto}
+.msg.me .bubble{background:#95ec69}
+.inputbar{display:flex;padding:10px;border-top:1px solid #eee;background:#fff;gap:8px}
+.inputbar input{flex:1;min-width:0;padding:10px;border:1px solid #ddd;border-radius:6px;font-size:16px}
+.inputbar button{padding:0 18px;background:#1677ff;color:#fff;border:0;border-radius:6px;white-space:nowrap}
+#callbox{position:fixed;inset:0;background:#000;z-index:10;display:none;flex-direction:column}
+#callbox.on{display:flex}
+.videos{flex:1;display:flex;gap:4px;min-height:0}
+.videos video{flex:1;width:50%;height:100%;object-fit:cover;background:#222}
+.callbar{padding:12px;display:flex;justify-content:center}
+.callbar button{padding:10px 30px;background:#ff4d4f;color:#fff;border:0;border-radius:20px;font-size:16px}
+@media(max-width:640px){
+ aside{width:100%;height:38vh;border-right:0;border-bottom:1px solid #e5e5e5}
+ section.chat{height:62vh}
+ .msg{max-width:90%}
+}
+</style>
+</head>
+<body>
+<div id="login">
+  <div class="card">
+    <h1>视频聊天</h1>
+    <input id="user" placeholder="账号" autocomplete="username">
+    <input id="pass" type="password" placeholder="密码" autocomplete="current-password">
+    <div class="row">
+      <button onclick="auth('login')">登录</button>
+      <button class="sec" onclick="auth('register')">注册</button>
+    </div>
+    <div id="tip"></div>
+  </div>
+</div>
+<div id="app">
+  <header>
+    <b id="title">AI 对话</b>
+    <span id="who"></span>
+    <button onclick="call()">视频呼叫</button>
+  </header>
+  <div class="main">
+    <aside>
+      <div class="tabs">
+        <button data-tab="ai" class="on" onclick="switchTab('ai')">AI 对话</button>
+        <button data-tab="friend" onclick="switchTab('friend')">好友</button>
+        <button data-tab="book" onclick="switchTab('book')">通讯录</button>
+      </div>
+      <div class="list" id="list"></div>
+    </aside>
+    <section class="chat">
+      <div id="messages"></div>
+      <div class="inputbar">
+        <input id="msg" placeholder="输入消息…" onkeydown="if(event.key==='Enter')sendMsg()">
+        <button onclick="sendMsg()">发送</button>
+      </div>
+    </section>
+  </div>
+</div>
+<div id="callbox">
+  <div class="videos">
+    <video id="local" autoplay playsinline muted></video>
+    <video id="remote" autoplay playsinline></video>
+  </div>
+  <div class="callbar"><button onclick="closeCall(true)">挂断</button></div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let ws = null, token = '', me = '', tab = 'ai', peer = '', pc = null, localStream = null;
+
+function tip(t) { $('tip').textContent = t || ''; }
+function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+
+async function auth(mode) {
+  const user = $('user').value.trim(), pass = $('pass').value;
+  if (!user || !pass) { tip('请输入账号和密码'); return; }
+  tip('处理中…');
+  try {
+    const r = await fetch('/api/' + mode, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({user, pass})
+    });
+    const d = await r.json();
+    if (!d.ok) { tip(d.detail || '操作失败'); return; }
+    if (mode === 'register') { tip('注册成功，请点登录'); return; }
+    token = d.token; me = d.user; startWS();
+  } catch (e) { tip('连接失败：' + e.message); }
+}
+
+function startWS() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  ws = new WebSocket(proto + '//' + location.host + '/ws?token=' + encodeURIComponent(token));
+  ws.onmessage = e => {
+    try { handle(JSON.parse(e.data)); } catch (err) { console.error(err); }
+  };
+  ws.onclose = () => showMsg('系统', '连接已断开，请刷新页面重新登录');
+}
+
+function showMsg(who, text) {
+  const box = $('messages');
+  const div = document.createElement('div');
+  div.className = 'msg' + (who === me ? ' me' : '');
+  const w = document.createElement('div'); w.className = 'who'; w.textContent = who;
+  const b = document.createElement('div'); b.className = 'bubble'; b.textContent = text;
+  div.appendChild(w); div.appendChild(b);
+  box.appendChild(div); box.scrollTop = box.scrollHeight;
+}
+
+function updateHeader() {
+  $('title').textContent = tab === 'ai' ? 'AI 对话' : (peer || '请选择好友');
+  $('who').textContent = me ? ('我的账号：' + me) : '';
+}
+
+function renderList(items) {
+  const box = $('list'); box.innerHTML = '';
+  if (!items || !items.length) {
+    const d = document.createElement('div'); d.className = 'empty'; d.textContent = '暂无数据';
+    box.appendChild(d); return;
+  }
+  items.forEach(it => {
+    const div = document.createElement('div');
+    div.className = 'item' + (it.name === peer ? ' active' : '');
+    div.textContent = it.name + (it.online ? ' ●' : '') + (it.friend ? '' : ' （未添加）');
+    div.onclick = () => {
+      if (!it.friend) {
+        if (confirm('添加 ' + it.name + ' 为好友？')) send({type:'ADD_FRIEND', target:it.name});
+        return;
+      }
+      peer = it.name;
+      if (tab !== 'friend') switchTab('friend');
+      updateHeader();
+      if (tab === 'friend') send({type:'LIST_FRIENDS'});
+    };
+    box.appendChild(div);
+  });
+}
+
+function switchTab(t) {
+  tab = t;
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  if (t === 'ai') peer = '';
+  updateHeader();
+  if (t === 'friend') send({type:'LIST_FRIENDS'});
+  if (t === 'book') send({type:'LIST_USERS', keyword:''});
+}
+
+function sendMsg() {
+  const text = $('msg').value.trim();
+  if (!text) return;
+  if (tab === 'ai') {
+    showMsg(me, text); send({type:'AI_CHAT', text});
+  } else if (peer) {
+    showMsg(me, text); send({type:'CHAT', to:peer, text});
+  } else { alert('请先在好友或通讯录里选择一个人'); return; }
+  $('msg').value = '';
+}
+
+async function startCall(who, isCaller) {
+  if (pc) return;
+  peer = who; updateHeader();
+  $('callbox').classList.add('on');
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({video:true, audio:true});
+  } catch (e) {
+    alert('无法访问摄像头或麦克风：' + e.message); closeCall(false); return;
+  }
+  $('local').srcObject = localStream;
+  pc = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+  pc.ontrack = e => { $('remote').srcObject = e.streams[0]; };
+  pc.onicecandidate = e => { if (e.candidate) send({type:'ICE', to:peer, candidate:e.candidate}); };
+  if (isCaller) {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    send({type:'OFFER', to:peer, sdp:offer});
+  }
+}
+
+function closeCall(notify) {
+  if (notify && peer) send({type:'HANGUP', to:peer});
+  if (pc) { pc.close(); pc = null; }
+  if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+  $('local').srcObject = null; $('remote').srcObject = null;
+  $('callbox').classList.remove('on');
+}
+
+function call() {
+  if (!peer) { alert('请先在好友列表里选中一个人'); return; }
+  send({type:'CALL', to:peer});
+}
+
+function handle(d) {
+  switch (d.type) {
+    case 'READY':
+      $('login').style.display = 'none'; $('app').style.display = 'block';
+      switchTab('ai'); return;
+    case 'FRIENDS': renderList(d.friends); return;
+    case 'USERS': renderList(d.users); return;
+    case 'FRIEND_REQUEST':
+      if (confirm(d.from + ' 想加你为好友，是否同意？')) send({type:'ACCEPT_FRIEND', from:d.from});
+      return;
+    case 'FRIEND_ACCEPTED': showMsg('系统', d.from + ' 同意了你的好友申请'); return;
+    case 'CHAT': showMsg(d.from, d.text); return;
+    case 'AI_REPLY': showMsg('AI', d.text); return;
+    case 'CALL':
+      if (confirm(d.from + ' 邀请你视频通话，是否接听？')) {
+        send({type:'CALL_ACCEPT', to:d.from}); startCall(d.from, false);
+      }
+      return;
+    case 'CALL_ACCEPT': startCall(d.from, true); return;
+    case 'CALL_REJECT': alert('对方拒绝了通话'); return;
+    case 'OFFER':
+      (async () => {
+        await startCall(d.from, false);
+        await pc.setRemoteDescription(d.sdp);
+        const ans = await pc.createAnswer();
+        await pc.setLocalDescription(ans);
+        send({type:'ANSWER', to:peer, sdp:ans});
+      })().catch(e => { alert('建立通话失败：' + e.message); closeCall(true); });
+      return;
+    case 'ANSWER':
+      if (pc) pc.setRemoteDescription(d.sdp).catch(e => alert(e.message));
+      return;
+    case 'ICE':
+      if (pc && d.candidate) pc.addIceCandidate(d.candidate).catch(() => {});
+      return;
+    case 'HANGUP': closeCall(false); return;
+    case 'ERROR': alert(d.detail || '操作失败'); return;
+  }
+}
+</script>
+</body>
+</html>

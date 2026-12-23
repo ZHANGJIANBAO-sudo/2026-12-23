@@ -1,0 +1,11 @@
+opencv-python
+numpy
+pillow
+requests
+python-dotenv
+sounddevice
+faster-whisper
+# 可选：离线语音播报。不安装也能用（Windows 自带 System.Speech 兜底）
+# pyttsx3
+# 简体中文统一（Whisper/模型输出的繁体转简体）；不装也有内置常用字映射兜底
+zhconv
